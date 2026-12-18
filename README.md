@@ -182,6 +182,7 @@ CI runs lint and tests on Python 3.11 and 3.12 for every push and pull request.
 - Sample data is small and fictional; a real setup needs ingestion of public sources (e.g. central bank press releases) and document metadata such as dates.
 - Paused runs are stored in memory and are lost on restart; production needs a persistent checkpointer (e.g. Postgres) and authentication for reviewers.
 - Tracing of prompts and responses (e.g. Langfuse or OpenTelemetry) in addition to the built-in token and cost tracking.
+- A model per agent. Today planner, analyst and reviewer share one chat model (`MAA_CHAT_MODEL`). Configuring them separately, e.g. a small, cheap model for planning and review and a stronger one for the analysis, is a common cost/quality trade-off; the per-step cost tracking would show its effect directly.
 
 ### Future work: exposing the analyst via A2A
 
