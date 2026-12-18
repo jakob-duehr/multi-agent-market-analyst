@@ -136,7 +136,30 @@ CI runs lint and tests on Python 3.11 and 3.12 for every push and pull request.
 - Sample data is small and fictional; a real setup needs ingestion of public sources (e.g. central bank press releases) and document metadata such as dates.
 - Paused runs are stored in memory and are lost on restart; production needs a persistent checkpointer (e.g. Postgres) and authentication for reviewers.
 - Tracing and cost monitoring (e.g. Langfuse) for every agent step.
-- Agent-to-agent communication across services (A2A) instead of a single process.
+
+### Future work: exposing the analyst via A2A
+
+Inside the service, LangGraph orchestrates the agents and MCP connects them to data. Making the whole analyst available to other teams' agents would add the [Agent2Agent (A2A) protocol](https://a2a-protocol.org/) at the outer boundary:
+
+```
+other agents --A2A--> market analyst (LangGraph inside) --MCP--> data and tools
+```
+
+- **Agent Card** describing one skill: "analyse market developments and their impact on key figures".
+- **Human review maps to the A2A task lifecycle.** The graph's `interrupt` becomes `TASK_STATE_INPUT_REQUIRED`, with the draft, sources and allowed actions in the status message. The task resumes on a follow-up message with the same `taskId` and `contextId`, and ends as `TASK_STATE_COMPLETED` with the released analysis as an artifact. A rejection moves it back to `TASK_STATE_WORKING`.
+
+| LangGraph | REST API | A2A |
+| --- | --- | --- |
+| `thread_id` | analysis `id` | `taskId` / `contextId` |
+| `interrupt(...)` | `pending_review` | `TASK_STATE_INPUT_REQUIRED` |
+| `Command(resume=...)` | `POST /analyses/{id}/decision` | follow-up message with the same `taskId` |
+| `released` | `released` | `TASK_STATE_COMPLETED` + artifact |
+| checkpointer | – | task store |
+
+- **Four-eyes principle:** the requesting agent must not approve its own request. Decisions come from authorised reviewers through the review API; the requesting agent follows the task via push notifications or polling. Unauthorised answers lead to `TASK_STATE_AUTH_REQUIRED` or are rejected.
+- **Robustness:** validate decisions (a rejection needs feedback), reject follow-ups with a mismatching `contextId`, cancel tasks that wait too long, and use a persistent task store.
+
+A2A is deliberately not used between the agents inside this service: they run in one process, and a protocol boundary there would only add latency and complexity.
 
 ## License
 
