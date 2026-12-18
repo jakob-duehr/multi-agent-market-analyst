@@ -3,7 +3,7 @@
 A multi-agent LLM system that reads market news and estimates how they may affect a bank's key figures. Built with **LangGraph**, **RAG** on **Qdrant**, an **MCP** tool server and a **FastAPI** service.
 
 Example question: *"What risks does the commercial real estate market pose for our NPL ratio?"*
-The agents plan the research, retrieve evidence through MCP tools, write an analysis in which every claim cites its source, and a reviewer agent rejects drafts with missing or invented citations.
+The agents plan the research, retrieve evidence through MCP tools, write an analysis in which every claim cites its source, and a reviewer agent rejects drafts with missing or invented citations. Before an analysis is released, a person approves, edits or rejects it (human-in-the-loop, four-eyes principle).
 
 > The sample documents and key figures in `data/` are **fictional** ("Exampleland", "Example Bank AG"). Replace them with your own public sources.
 
@@ -11,7 +11,7 @@ The agents plan the research, retrieve evidence through MCP tools, write an anal
 
 ```mermaid
 flowchart LR
-    U[Client] -->|POST /analyze| API[FastAPI]
+    U[Client] -->|POST /analyses| API[FastAPI]
     API --> G
 
     subgraph G[LangGraph workflow]
@@ -19,20 +19,24 @@ flowchart LR
         R --> A[Analyst<br/>LLM]
         A --> V{Reviewer<br/>citation check + LLM}
         V -->|revise| A
+        V -->|approved or limit reached| H{Human review<br/>interrupt}
+        H -->|reject with feedback| A
     end
 
     R -->|MCP over stdio| M[MCP server]
     M --> Q[(Qdrant<br/>vector store)]
     M --> K[(Key figures<br/>CSV)]
-    V -->|approved or limit reached| API
+    H -->|approve or edit| OUT[Released analysis]
+    CP[(Checkpointer)] -.stores paused runs.- G
 ```
 
-| Agent | Role | Uses an LLM |
+| Step | Role | Uses an LLM |
 | --- | --- | --- |
 | Planner | Splits the question into up to four focused search queries | yes |
 | Researcher | Calls `search_documents` and `get_key_figures` for each query | no |
 | Analyst | Writes the analysis; every claim must cite `[doc:...]` or `[kpi:...]` | yes |
 | Reviewer | Guardrail: rule-based citation check, then an LLM review; sends the draft back up to `MAA_MAX_REVISIONS` times | yes |
+| Human review | Pauses the run until a person approves, edits or rejects the draft | no |
 
 ## Quickstart
 
@@ -45,12 +49,38 @@ uv run uvicorn market_analyst.api:app --reload
 ```
 
 ```bash
-curl -X POST localhost:8000/analyze \
+curl -X POST localhost:8000/analyses \
   -H "Content-Type: application/json" \
   -d '{"question": "How does the latest rate cut affect our net interest margin?"}'
 ```
 
-The response contains the analysis, the cited sources, the research plan, the number of revisions and whether the reviewer approved the result.
+The response contains an `id`, the status `pending_review`, the draft, the cited sources, the research plan, the number of automatic revisions and whether the reviewer agent approved the draft.
+
+## Human-in-the-loop
+
+No analysis leaves the system without a person's decision. After the reviewer agent is done, the graph pauses with a LangGraph `interrupt`. A checkpointer stores the paused run, so the decision can come minutes or hours later without re-running (and re-paying for) the LLM steps.
+
+```bash
+# approve as is
+curl -X POST localhost:8000/analyses/<id>/decision -H "Content-Type: application/json" \
+  -d '{"action": "approve", "reviewer": "Jane Doe"}'
+
+# correct the text yourself and release it
+curl -X POST localhost:8000/analyses/<id>/decision -H "Content-Type: application/json" \
+  -d '{"action": "edit", "text": "Corrected analysis ...", "reviewer": "Jane Doe"}'
+
+# send it back to the analyst agent with feedback (it returns to pending_review afterwards)
+curl -X POST localhost:8000/analyses/<id>/decision -H "Content-Type: application/json" \
+  -d '{"action": "reject", "feedback": "Quantify the effect on the NPL ratio.", "reviewer": "Jane Doe"}'
+```
+
+| Status | Meaning |
+| --- | --- |
+| `pending_review` | Waiting for a human decision |
+| `released` | Approved or edited by a person |
+| `completed` | Finished without human review (`MAA_HUMAN_REVIEW=false`) |
+
+Every decision is written to a `review_log` with reviewer, timestamp, feedback and, for edits, the original draft, so it is traceable who released what. Only drafts that passed the automatic citation check reach a person, which keeps review time low.
 
 **With Docker** (API plus a Qdrant server):
 
@@ -99,11 +129,12 @@ CI runs lint and tests on Python 3.11 and 3.12 for every push and pull request.
 - **Citations as a hard rule.** The reviewer first checks with a regular expression that every cited id exists in the evidence. Only drafts that pass go to the more expensive LLM review.
 - **MCP as the tool boundary.** The agents reach data only through MCP tools, so the same tools can be reused by other clients and swapped for real data sources without touching the graph. A local in-process provider (`MAA_TOOL_TRANSPORT=local`) exists for tests and quick runs.
 - **Provider-agnostic models.** Chat models and embeddings come from factories, so OpenAI and local Ollama models are interchangeable through configuration.
+- **Human review after the automatic review.** People only see drafts whose citations are valid. Paused runs live in a checkpointer, so resuming does not repeat earlier LLM calls.
 
 ## Limitations and next steps
 
 - Sample data is small and fictional; a real setup needs ingestion of public sources (e.g. central bank press releases) and document metadata such as dates.
-- Human-in-the-loop approval via LangGraph interrupts before an analysis is released.
+- Paused runs are stored in memory and are lost on restart; production needs a persistent checkpointer (e.g. Postgres) and authentication for reviewers.
 - Tracing and cost monitoring (e.g. Langfuse) for every agent step.
 - Agent-to-agent communication across services (A2A) instead of a single process.
 

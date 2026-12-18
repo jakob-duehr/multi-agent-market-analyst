@@ -1,31 +1,93 @@
-"""REST API around the agent graph. Start with `uvicorn market_analyst.api:app`."""
+"""REST API around the agent graph. Start with `uvicorn market_analyst.api:app`.
 
+With human review enabled (default), an analysis is created in status `pending_review` and is
+only released after a person approves or edits it:
+
+    POST /analyses                      start an analysis, returns its id
+    GET  /analyses/{id}                 current status and draft
+    POST /analyses/{id}/decision        approve, edit or reject the draft
+"""
+
+import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+from pydantic import BaseModel, Field, model_validator
 
 from market_analyst.config import get_settings
 from market_analyst.graph import CITATION, build_graph
 from market_analyst.models import make_chat_model
 from market_analyst.tools import LocalToolProvider, MCPToolProvider
 
+Status = Literal["pending_review", "released", "completed"]
+
 
 class AnalyzeRequest(BaseModel):
     question: str = Field(min_length=5, max_length=1000)
 
 
-class AnalyzeResponse(BaseModel):
+class Decision(BaseModel):
+    action: Literal["approve", "edit", "reject"]
+    reviewer: str | None = Field(default=None, max_length=100)
+    feedback: str | None = Field(default=None, max_length=2000)
+    text: str | None = Field(default=None, max_length=20000)
+
+    @model_validator(mode="after")
+    def check_required_fields(self) -> "Decision":
+        if self.action == "reject" and not self.feedback:
+            raise ValueError("A rejection needs feedback for the analyst.")
+        if self.action == "edit" and not self.text:
+            raise ValueError("An edit needs the corrected text.")
+        return self
+
+
+class AnalysisResponse(BaseModel):
+    id: str
+    status: Status
     analysis: str
-    approved: bool
+    approved_by_reviewer: bool
     revisions: int
     sources: list[str]
     plan: list[str]
+    review_log: list[dict[str, Any]]
+
+
+def _config(analysis_id: str) -> dict[str, Any]:
+    return {"configurable": {"thread_id": analysis_id}}
+
+
+async def _response(graph: Any, analysis_id: str) -> AnalysisResponse:
+    snapshot = await graph.aget_state(_config(analysis_id))
+    state = snapshot.values
+    if not state:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    if "human_review" in snapshot.next:
+        status: Status = "pending_review"
+    elif state.get("released"):
+        status = "released"
+    else:
+        status = "completed"  # human review disabled
+    draft = state.get("draft", "")
+    return AnalysisResponse(
+        id=analysis_id,
+        status=status,
+        analysis=draft,
+        approved_by_reviewer=state.get("approved", False),
+        revisions=state.get("revisions", 0),
+        sources=sorted(set(CITATION.findall(draft))),
+        plan=state.get("plan", []),
+        review_log=state.get("review_log", []),
+    )
 
 
 def create_app(graph: Any | None = None) -> FastAPI:
-    """Pass a prebuilt graph (e.g. in tests); otherwise one is built from settings at startup."""
+    """Pass a prebuilt graph (e.g. in tests); otherwise one is built from settings at startup.
+
+    The graph must be compiled with a checkpointer, because the API reads results back by id.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -39,7 +101,11 @@ def create_app(graph: Any | None = None) -> FastAPI:
                 else:
                     tools = LocalToolProvider.from_settings(settings)
                 app.state.graph = build_graph(
-                    make_chat_model(settings), tools, settings.max_revisions
+                    make_chat_model(settings),
+                    tools,
+                    settings.max_revisions,
+                    human_review=settings.human_review,
+                    checkpointer=InMemorySaver(),
                 )
             yield
 
@@ -49,20 +115,31 @@ def create_app(graph: Any | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/analyze", response_model=AnalyzeResponse)
-    async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
+    @app.post("/analyses", response_model=AnalysisResponse, status_code=201)
+    async def create_analysis(request: AnalyzeRequest) -> AnalysisResponse:
+        analysis_id = str(uuid.uuid4())
         try:
-            state = await app.state.graph.ainvoke({"question": request.question})
+            await app.state.graph.ainvoke({"question": request.question}, _config(analysis_id))
         except Exception as error:  # surface LLM or tool errors as a clean 502
             raise HTTPException(status_code=502, detail=f"Analysis failed: {error}") from error
-        draft = state.get("draft", "")
-        return AnalyzeResponse(
-            analysis=draft,
-            approved=state.get("approved", False),
-            revisions=state.get("revisions", 0),
-            sources=sorted(set(CITATION.findall(draft))),
-            plan=state.get("plan", []),
-        )
+        return await _response(app.state.graph, analysis_id)
+
+    @app.get("/analyses/{analysis_id}", response_model=AnalysisResponse)
+    async def get_analysis(analysis_id: str) -> AnalysisResponse:
+        return await _response(app.state.graph, analysis_id)
+
+    @app.post("/analyses/{analysis_id}/decision", response_model=AnalysisResponse)
+    async def decide(analysis_id: str, decision: Decision) -> AnalysisResponse:
+        current = await _response(app.state.graph, analysis_id)
+        if current.status != "pending_review":
+            raise HTTPException(status_code=409, detail="This analysis is not waiting for review.")
+        try:
+            await app.state.graph.ainvoke(
+                Command(resume=decision.model_dump(exclude_none=True)), _config(analysis_id)
+            )
+        except Exception as error:
+            raise HTTPException(status_code=502, detail=f"Revision failed: {error}") from error
+        return await _response(app.state.graph, analysis_id)
 
     return app
 

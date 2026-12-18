@@ -22,6 +22,7 @@ class Settings(BaseSettings):
 
     tool_transport: Literal["mcp", "local"] = "mcp"
     max_revisions: int = 2
+    human_review: bool = True
 
     @property
     def documents_dir(self) -> Path:
