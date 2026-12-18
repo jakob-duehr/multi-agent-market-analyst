@@ -14,7 +14,7 @@ from market_analyst.knowledge import KnowledgeBase, make_qdrant_client
 from market_analyst.models import make_embeddings
 from market_analyst.types import KeyFigure
 
-mcp = FastMCP("market-analyst")
+mcp = FastMCP("market-analyst", log_level="WARNING")
 
 _knowledge: KnowledgeBase | None = None
 _figures: dict[str, KeyFigure] | None = None

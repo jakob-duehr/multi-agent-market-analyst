@@ -7,6 +7,10 @@ from market_analyst.config import Settings
 
 
 def make_chat_model(settings: Settings) -> BaseChatModel:
+    if settings.llm_provider == "demo":
+        from market_analyst.offline import DemoChatModel
+
+        return DemoChatModel()
     if settings.llm_provider == "ollama":
         from langchain_ollama import ChatOllama
 
@@ -21,8 +25,13 @@ def make_chat_model(settings: Settings) -> BaseChatModel:
 
 def make_embeddings(settings: Settings) -> Embeddings:
     if settings.embedding_provider == "fake":
-        # Deterministic hash vectors: no API calls, only meaningful for tests and offline demos.
+        # Random but deterministic vectors: no API calls, only for tests.
         return DeterministicFakeEmbedding(size=256)
+    if settings.embedding_provider == "hashing":
+        # Keyword-based vectors: offline, good enough for demos on small document sets.
+        from market_analyst.offline import HashingEmbeddings
+
+        return HashingEmbeddings()
     if settings.embedding_provider == "ollama":
         from langchain_ollama import OllamaEmbeddings
 

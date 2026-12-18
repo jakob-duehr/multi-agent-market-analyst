@@ -8,6 +8,7 @@ authors = [{ name = "Jakob Dühr" }]
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
+    "httpx>=0.29.0",
     "langchain-core>=1.0",
     "langchain-mcp-adapters>=0.1",
     "langchain-ollama>=0.3",
@@ -16,12 +17,14 @@ dependencies = [
     "mcp>=1.9",
     "pydantic-settings>=2.6",
     "qdrant-client>=1.12",
+    "rich>=15.0.0",
     "uvicorn>=0.32",
 ]
 
 [project.scripts]
 market-analyst-mcp = "market_analyst.mcp_server:main"
 market-analyst-eval = "market_analyst.evaluation:main"
+market-analyst-demo = "market_analyst.demo:main"
 
 [dependency-groups]
 dev = [

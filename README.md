@@ -7,6 +7,10 @@ The agents plan the research, retrieve evidence through MCP tools, write an anal
 
 > The sample documents and key figures in `data/` are **fictional** ("Exampleland", "Example Bank AG"). Replace them with your own public sources.
 
+![Offline demo run: analysis waits for human review, then gets released](docs/demo.png)
+
+*Offline demo run (`uv run market-analyst-demo`). The analysis text comes from a scripted demo model, not from an LLM; retrieval, the MCP server, the citation check, human review and cost tracking are real. See [Try it without an API key](#try-it-without-an-api-key).*
+
 ## Architecture
 
 ```mermaid
@@ -89,6 +93,22 @@ docker compose up --build
 ```
 
 **Local models instead of OpenAI:** set `MAA_LLM_PROVIDER=ollama` and `MAA_EMBEDDING_PROVIDER=ollama` in `.env` (see `.env.example`).
+
+## Try it without an API key
+
+```bash
+uv sync
+uv run market-analyst-demo                      # one analysis through the API, MCP server and human review
+uv run market-analyst-demo "Will weaker SME loan demand affect our net interest income?"
+uv run market-analyst-demo --svg docs/demo.svg  # save the output as a screenshot
+```
+
+The demo uses two offline stand-ins:
+
+- `MAA_LLM_PROVIDER=demo`: a scripted model (`DemoChatModel`) that recognises which agent is calling and assembles the answer from the retrieved sources using fixed templates. It does not reason and is meant for demos and smoke tests only.
+- `MAA_EMBEDDING_PROVIDER=hashing`: keyword-based vectors via feature hashing, good enough for retrieval on the small sample set.
+
+Everything else is the real system: the FastAPI endpoints, the MCP server started over stdio, Qdrant retrieval, the citation guardrail, the human review interrupt and the cost tracking (token counts are estimated in demo mode). The same settings also work for the API server, e.g. `MAA_LLM_PROVIDER=demo MAA_EMBEDDING_PROVIDER=hashing uv run uvicorn market_analyst.api:app`.
 
 ## Cost control
 

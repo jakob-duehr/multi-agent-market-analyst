@@ -12,9 +12,10 @@ from market_analyst.usage import Prices
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="MAA_", extra="ignore")
 
-    llm_provider: Literal["openai", "ollama"] = "openai"
+    # "demo" and "hashing" run offline without an API key (scripted output, for demos only)
+    llm_provider: Literal["openai", "ollama", "demo"] = "openai"
     chat_model: str = "gpt-4o-mini"
-    embedding_provider: Literal["openai", "ollama", "fake"] = "openai"
+    embedding_provider: Literal["openai", "ollama", "hashing", "fake"] = "openai"
     embedding_model: str = "text-embedding-3-small"
     ollama_base_url: str = "http://localhost:11434"
 
