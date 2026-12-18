@@ -28,4 +28,6 @@ def test_score_combines_metrics():
         "citation_validity": 1.0,
         "keyword_coverage": 1.0,
         "approved": 1.0,
+        "tokens": 0.0,
+        "cost_usd": 0.0,
     }

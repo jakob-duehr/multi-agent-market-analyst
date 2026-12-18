@@ -32,6 +32,8 @@ def test_analysis_waits_for_human_review(stub_tools):
         assert body["status"] == "pending_review"
         assert body["approved_by_reviewer"] is True
         assert body["sources"] == ["doc:rates.md#0", "kpi:net_interest_margin"]
+        assert body["usage"]["llm_calls"] == 3
+        assert body["budget_exceeded"] is False
         assert client.get(f"/analyses/{body['id']}").json()["status"] == "pending_review"
 
 

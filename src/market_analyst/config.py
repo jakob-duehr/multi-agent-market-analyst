@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from market_analyst.usage import Prices
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="MAA_", extra="ignore")
@@ -23,6 +25,16 @@ class Settings(BaseSettings):
     tool_transport: Literal["mcp", "local"] = "mcp"
     max_revisions: int = 2
     human_review: bool = True
+
+    # Cost control: model prices in USD per 1M tokens (defaults: gpt-4o-mini) and a budget
+    # per analysis. Once it is reached, the reviewer stops requesting further revisions.
+    input_price_per_mtok: float = 0.15
+    output_price_per_mtok: float = 0.60
+    max_cost_per_analysis_usd: float | None = 0.05
+
+    @property
+    def prices(self) -> Prices:
+        return Prices(self.input_price_per_mtok, self.output_price_per_mtok)
 
     @property
     def documents_dir(self) -> Path:

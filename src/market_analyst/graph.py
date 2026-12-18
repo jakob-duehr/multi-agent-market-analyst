@@ -28,6 +28,7 @@ from langgraph.types import interrupt
 
 from market_analyst.tools import ToolProvider
 from market_analyst.types import Evidence, KeyFigure
+from market_analyst.usage import Prices, summarize, usage_entry
 
 CITATION = re.compile(r"\[((?:doc|kpi):[^\]\s]+)\]")
 MAX_SUBQUESTIONS = 4
@@ -64,6 +65,8 @@ class AnalysisState(TypedDict, total=False):
     revisions: int
     released: bool
     review_log: Annotated[list[dict[str, Any]], operator.add]
+    usage: Annotated[list[dict[str, Any]], operator.add]
+    budget_exceeded: bool
 
 
 def format_context(evidence: list[Evidence], figures: dict[str, KeyFigure]) -> str:
@@ -96,12 +99,18 @@ def build_graph(
     k: int = 3,
     human_review: bool = False,
     checkpointer: BaseCheckpointSaver | None = None,
+    prices: Prices | None = None,
+    max_cost_usd: float | None = None,
 ):
     """Build the workflow.
 
     With `human_review=True` the graph pauses before release. Run it with a `thread_id` in the
     config and resume with `Command(resume={"action": "approve" | "edit" | "reject", ...})`.
+
+    Every LLM call records its token usage in `state["usage"]`. With `max_cost_usd`, the
+    reviewer stops sending drafts back once the analysis has cost that much.
     """
+    prices = prices or Prices()
 
     async def planner(state: AnalysisState) -> AnalysisState:
         response = await llm.ainvoke(
@@ -109,7 +118,7 @@ def build_graph(
         )
         queries = [line.strip(" -*\t") for line in str(response.content).splitlines()]
         plan = [q for q in queries if q][:MAX_SUBQUESTIONS] or [state["question"]]
-        return {"plan": plan, "revisions": 0}
+        return {"plan": plan, "revisions": 0, "usage": [usage_entry("planner", response)]}
 
     async def researcher(state: AnalysisState) -> AnalysisState:
         evidence: dict[str, Evidence] = {}
@@ -135,10 +144,11 @@ def build_graph(
                 )
             )
         response = await llm.ainvoke(messages)
-        return {"draft": str(response.content)}
+        return {"draft": str(response.content), "usage": [usage_entry("analyst", response)]}
 
     async def reviewer(state: AnalysisState) -> AnalysisState:
         revisions = state.get("revisions", 0)
+        new_usage: list[dict[str, Any]] = []
         feedback = check_citations(state["draft"], state["evidence"], state["figures"])
         if not feedback:
             response = await llm.ainvoke(
@@ -150,11 +160,25 @@ def build_graph(
                     ),
                 ]
             )
+            new_usage.append(usage_entry("reviewer", response))
             verdict = str(response.content).strip()
             if verdict.upper().startswith("APPROVED"):
-                return {"approved": True, "feedback": "", "revisions": revisions}
+                return {
+                    "approved": True,
+                    "feedback": "",
+                    "revisions": revisions,
+                    "usage": new_usage,
+                }
             feedback = verdict
-        return {"approved": False, "feedback": feedback, "revisions": revisions + 1}
+
+        spent = summarize([*state.get("usage", []), *new_usage], prices)["cost_usd"]
+        return {
+            "approved": False,
+            "feedback": feedback,
+            "revisions": revisions + 1,
+            "usage": new_usage,
+            "budget_exceeded": max_cost_usd is not None and spent >= max_cost_usd,
+        }
 
     async def human(state: AnalysisState) -> AnalysisState:
         # Everything before interrupt() runs again on resume, so keep this part side-effect free.
@@ -187,7 +211,12 @@ def build_graph(
         raise ValueError(f"Unknown review action: {action!r}")
 
     def after_review(state: AnalysisState) -> str:
-        if state.get("approved") or state.get("revisions", 0) > max_revisions:
+        done = (
+            state.get("approved")
+            or state.get("revisions", 0) > max_revisions
+            or state.get("budget_exceeded")
+        )
+        if done:
             return "human_review" if human_review else END
         return "analyst"
 

@@ -54,7 +54,7 @@ curl -X POST localhost:8000/analyses \
   -d '{"question": "How does the latest rate cut affect our net interest margin?"}'
 ```
 
-The response contains an `id`, the status `pending_review`, the draft, the cited sources, the research plan, the number of automatic revisions and whether the reviewer agent approved the draft.
+The response contains an `id`, the status `pending_review`, the draft, the cited sources, the research plan, the number of automatic revisions, whether the reviewer agent approved the draft, and the token usage and cost of the run.
 
 ## Human-in-the-loop
 
@@ -89,6 +89,31 @@ docker compose up --build
 ```
 
 **Local models instead of OpenAI:** set `MAA_LLM_PROVIDER=ollama` and `MAA_EMBEDDING_PROVIDER=ollama` in `.env` (see `.env.example`).
+
+## Cost control
+
+Every LLM call records its token usage (from LangChain's `usage_metadata`). Each analysis reports the totals, the cost and a breakdown per agent:
+
+```json
+"usage": {
+  "llm_calls": 3,
+  "input_tokens": 2350,
+  "output_tokens": 445,
+  "cost_usd": 0.000620,
+  "by_step": {
+    "planner":  {"calls": 1, "input_tokens": 150,  "output_tokens": 40},
+    "analyst":  {"calls": 1, "input_tokens": 900,  "output_tokens": 400},
+    "reviewer": {"calls": 1, "input_tokens": 1300, "output_tokens": 5}
+  }
+},
+"budget_exceeded": false
+```
+
+- **Prices** are configured per 1M tokens (`MAA_INPUT_PRICE_PER_MTOK`, `MAA_OUTPUT_PRICE_PER_MTOK`). The defaults match gpt-4o-mini; adjust them when you switch models. Local Ollama models cost nothing per token.
+- **Budget per analysis** (`MAA_MAX_COST_PER_ANALYSIS_USD`, default $0.05): once an analysis has cost this much, the reviewer stops requesting automatic revisions and the current draft goes to human review with `budget_exceeded: true`. This prevents runaway revision loops.
+- **Evaluation** reports tokens and cost per question and the total cost of the run.
+
+With the sample data, one analysis with gpt-4o-mini uses roughly 2,400 input and 500 output tokens, which is well below one US cent. Real document sets increase the evidence passed to the analyst and reviewer.
 
 ## Using the MCP server on its own
 
@@ -130,12 +155,13 @@ CI runs lint and tests on Python 3.11 and 3.12 for every push and pull request.
 - **MCP as the tool boundary.** The agents reach data only through MCP tools, so the same tools can be reused by other clients and swapped for real data sources without touching the graph. A local in-process provider (`MAA_TOOL_TRANSPORT=local`) exists for tests and quick runs.
 - **Provider-agnostic models.** Chat models and embeddings come from factories, so OpenAI and local Ollama models are interchangeable through configuration.
 - **Human review after the automatic review.** People only see drafts whose citations are valid. Paused runs live in a checkpointer, so resuming does not repeat earlier LLM calls.
+- **Cost as a first-class signal.** Usage is recorded per agent step inside the graph state, so it survives pauses and human rejections, and a budget can stop the revision loop.
 
 ## Limitations and next steps
 
 - Sample data is small and fictional; a real setup needs ingestion of public sources (e.g. central bank press releases) and document metadata such as dates.
 - Paused runs are stored in memory and are lost on restart; production needs a persistent checkpointer (e.g. Postgres) and authentication for reviewers.
-- Tracing and cost monitoring (e.g. Langfuse) for every agent step.
+- Tracing of prompts and responses (e.g. Langfuse or OpenTelemetry) in addition to the built-in token and cost tracking.
 
 ### Future work: exposing the analyst via A2A
 
