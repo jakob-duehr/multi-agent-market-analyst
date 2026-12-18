@@ -1,0 +1,7 @@
+name,value,unit,period,description
+net_interest_income,1250,EUR m,2026-Q3 YTD,Net interest income of Example Bank AG (fictional)
+net_interest_margin,1.62,%,2026-Q3,Net interest margin of Example Bank AG (fictional)
+cet1_ratio,14.2,%,2026-Q3,Common equity tier 1 ratio of Example Bank AG (fictional)
+npl_ratio,2.1,%,2026-Q3,Non-performing loan ratio of Example Bank AG (fictional)
+cre_exposure_share,18,%,2026-Q3,Share of commercial real estate loans in the loan book of Example Bank AG (fictional)
+loan_growth_yoy,1.5,%,2026-Q3,Year-on-year loan growth of Example Bank AG (fictional)

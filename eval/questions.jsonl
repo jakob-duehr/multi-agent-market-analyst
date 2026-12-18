@@ -1,0 +1,3 @@
+{"question": "How does the latest policy rate cut affect our net interest margin?", "expected_sources": ["doc:central_bank_rate_decision.md"], "keywords": ["net interest margin", "2.75"]}
+{"question": "What risks does the commercial real estate market pose for our NPL ratio?", "expected_sources": ["doc:commercial_real_estate_outlook.md"], "keywords": ["refinancing", "NPL"]}
+{"question": "Will weaker SME loan demand affect our net interest income?", "expected_sources": ["doc:sme_lending_survey.md"], "keywords": ["loan demand", "net interest income"]}

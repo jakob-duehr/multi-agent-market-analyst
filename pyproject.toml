@@ -1,0 +1,51 @@
+[project]
+name = "multi-agent-market-analyst"
+version = "0.1.0"
+description = "Multi-agent LLM system that analyses market news and their impact on bank key figures, using LangGraph, RAG and MCP."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Jakob Dühr" }]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "langchain-core>=1.0",
+    "langchain-mcp-adapters>=0.1",
+    "langchain-ollama>=0.3",
+    "langchain-openai>=0.3",
+    "langgraph>=1.0",
+    "mcp>=1.9",
+    "pydantic-settings>=2.6",
+    "qdrant-client>=1.12",
+    "uvicorn>=0.32",
+]
+
+[project.scripts]
+market-analyst-mcp = "market_analyst.mcp_server:main"
+market-analyst-eval = "market_analyst.evaluation:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/market_analyst"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
